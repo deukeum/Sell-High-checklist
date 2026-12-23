@@ -1,1 +1,26 @@
-
+name: 일목 체크리스트
+on:
+  schedule:
+    - cron: "0 0,3,6,21 * * *"   # 한국시간 09,12,15,06시 (180분 간격 구간)
+    - cron: "0,30 9-20 * * *"    # 한국시간 18:00~05:30 (30분 간격 구간)
+  workflow_dispatch:          # 수동 실행 버튼 (종목을 직접 입력해 시험 가능)
+    inputs:
+      tickers:
+        description: "종목 코드(쉼표 구분, 비우면 TICKERS 변수 사용)"
+        required: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install yfinance pandas
+      - run: python bb_checklist.py
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+          TICKERS: ${{ github.event.inputs.tickers || vars.TICKERS || 'BB' }}
+          OVERRIDE: ${{ vars.OVERRIDE }}
+          SKIP_CLOSED: ${{ vars.SKIP_CLOSED }}
