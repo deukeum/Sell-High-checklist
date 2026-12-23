@@ -168,10 +168,19 @@ def build(t, d, src):
 
 
 def send(text):
-    tok, chat = os.environ["TG_TOKEN"], os.environ["TG_CHAT"]
+    tok = os.environ["TG_TOKEN"].strip().strip('"').strip("'")
+    if tok.lower().startswith("bot"):
+        tok = tok[3:]
+    chat = os.environ["TG_CHAT"].strip()
     data = urllib.parse.urlencode({"chat_id": chat, "text": text[:4000]}).encode()
-    with urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=data), timeout=30) as fh:
-        print("telegram:", json.load(fh).get("ok"))
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"https://api.telegram.org/bot{tok}/sendMessage", data=data), timeout=30) as fh:
+            print("telegram:", json.load(fh).get("ok"))
+    except urllib.error.HTTPError as e:
+        hint = {404: "TG_TOKEN이 잘못되었습니다(공백, bot 접두어, 재발급 전 토큰 확인).", 401: "TG_TOKEN이 만료되었거나 틀렸습니다.",
+                400: "TG_CHAT(chat id)이 틀렸거나, 봇에게 먼저 메시지를 보내지 않았습니다."}.get(e.code, "")
+        print(f"텔레그램 전송 실패 HTTP {e.code}: {e.read().decode()[:200]} {hint}", file=sys.stderr)
+        sys.exit(1)
 
 
 def should_send():
