@@ -5,7 +5,7 @@ on:
   workflow_dispatch:             # 수동 실행 버튼 (항상 발송)
     inputs:
       tickers:
-        description: "종목 코드(쉼표 구분, 비우면 TICKERS 변수 사용)"
+        description: "미국장 종목 코드(쉼표 구분, 비우면 TICKERS 변수 사용)"
         required: false
 jobs:
   run:
@@ -13,11 +13,13 @@ jobs:
     env:
       TG_TOKEN: ${{ secrets.TG_TOKEN }}
       TG_CHAT: ${{ secrets.TG_CHAT }}
-      TICKERS: ${{ github.event.inputs.tickers || vars.TICKERS || 'BB' }}
+      KR_TICKERS: ${{ vars.KR_TICKERS }}
       OVERRIDE: ${{ vars.OVERRIDE }}
       SKIP_CLOSED: ${{ vars.SKIP_CLOSED }}
       DAY_MIN: ${{ vars.DAY_MIN }}
       NIGHT_MIN: ${{ vars.NIGHT_MIN }}
+      KR_MIN: ${{ vars.KR_MIN }}
+      KR_END: ${{ vars.KR_END }}
       PAUSE: ${{ vars.PAUSE }}
     steps:
       - uses: actions/checkout@v4
@@ -26,7 +28,16 @@ jobs:
           python-version: "3.12"
       - id: gate
         run: python gate.py >> "$GITHUB_OUTPUT"
-      - if: steps.gate.outputs.go == 'true'
+      - if: steps.gate.outputs.us == 'true' || steps.gate.outputs.kr == 'true'
         run: pip install yfinance pandas numpy
-      - if: steps.gate.outputs.go == 'true'
+      - name: 미국장 종목
+        if: steps.gate.outputs.us == 'true'
         run: python bb_checklist.py
+        env:
+          TICKERS: ${{ github.event.inputs.tickers || vars.TICKERS || 'BB' }}
+      - name: 한국장 종목 (KOSPI200 선물 등)
+        if: steps.gate.outputs.kr == 'true'
+        run: python bb_checklist.py
+        env:
+          TICKERS: ${{ vars.KR_TICKERS }}
+          MODE: kr
