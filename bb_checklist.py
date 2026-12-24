@@ -15,17 +15,30 @@ from pandas.tseries.offsets import CustomBusinessDay
 TICKERS = [t.strip().upper() for t in (os.environ.get("TICKERS") or os.environ.get("TICKER") or "BB").split(",") if t.strip()]
 BD = CustomBusinessDay(calendar=USFederalHolidayCalendar())
 STAGES = [
-    (3, "🟢 보유, 추세 유지", "호전이 유지되는 구간입니다. 이격이 크면 손절 가격을 올려 둡니다."),
-    (7, "🟡 경계", "신규 추격은 피하고 수익을 보호할 가격을 정해 둡니다."),
-    (14, "🟠 분할 매도 검토", "의미 있는 조정 신호입니다. 보유분 일부 정리를 검토합니다."),
-    (99, "🔴 정리 검토", "호전이 소멸한 구간입니다. 대부분 정리하는 쪽으로 점검합니다."),
+    (0, "🟢 보유, 추세 유지", "구조 이상이 없는 구간입니다. 이격이 크면 손절 가격을 올려 둡니다."),
+    (0, "🟡 경계", "신규 추격은 피하고 수익을 보호할 가격을 정해 둡니다."),
+    (0, "🟠 분할 매도 검토", "기준선 등 의미 있는 조정 신호입니다. 보유분 일부 정리를 검토합니다."),
+    (0, "🔴 정리 검토", "3역 중 2역 이상 역전(구조 붕괴)입니다. 대부분 정리하는 쪽으로 점검합니다."),
 ]
+
+
+def stage_idx(S, score):
+    """단계 판정: 점수 합계가 아니라 일목 구조(이론)를 기준으로 판정"""
+    n3 = sum(bool(S.get(k)) for k in ("d1", "d2", "e1"))  # 전환<기준, 후행스팬, 구름: 3역 중 역전 개수
+    lvl = 0
+    if S.get("b1") or score >= 4:
+        lvl = 1
+    if S.get("c2") or (S.get("b1") and (S.get("c1") or S.get("f5"))):
+        lvl = 2
+    if S.get("e2") or (S.get("c2") and n3 >= 2):
+        lvl = 3
+    return lvl
 
 
 def load(t):
     try:
         import yfinance as yf
-        df = yf.download(t, period="2y", interval="1d", auto_adjust=False, progress=False)
+        df = yf.download(t, period=os.environ.get("PERIOD", "2y"), interval="1d", auto_adjust=False, progress=False)
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
         df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
@@ -71,7 +84,7 @@ def change_days(dA, dD):
     return sorted(s)
 
 
-def evaluate(t, d):
+def evaluate(t, d, asof=None):
     n = len(d)
     last = d.iloc[-1]
     p = float(last.Close)
@@ -84,7 +97,7 @@ def evaluate(t, d):
     pk, N, NT, prev = wv["pk"], wv["N"], wv["NT"], wv["prev"]
     H, O, C, V = d.High, d.Open, d.Close, d.Volume
     CD = change_days(wv["dA"], wv["dD"])
-    td = datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    td = asof or datetime.now(ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     dds = wv["dD"].strftime("%Y-%m-%d")
     a5 = False
     for x in [x for x in CD if dds < x < td]:
@@ -99,6 +112,20 @@ def evaluate(t, d):
     c3 = bool(n >= 31 and mid(d, 26) <= mid(d.iloc[: n - 5], 26))
     old = d.iloc[-27] if n >= 27 else None
     d2 = bool(old is not None and last.Close <= max(old.Open, old.Close))
+    m = C.rolling(20).mean(); sd = C.rolling(20).std(ddof=0); up = m + 2 * sd; lo = m - 2 * sd
+    pb = ((C - lo) / (up - lo)).values; bw = ((up - lo) / m).values
+    cl_, mv, uv, lv_ = C.values, m.values, up.values, lo.values
+    g1 = bool(n >= 25 and uv[-1] < uv[-4])
+    g2 = bool(n >= 30 and bw[-1] < 0.8 * np.nanmax(bw[-10:]))
+    g3 = bool(n >= 25 and (cl_[-8:] >= 0.99 * uv[-8:]).sum() >= 3 and pb[-1] < 0.8)
+    g4 = False
+    if n >= 40:
+        i1 = n - 30 + int(np.argmax(cl_[-30:])); lo0 = max(0, i1 - 60); prv = cl_[lo0:i1 - 3]
+        if len(prv) >= 5:
+            i0 = lo0 + int(np.argmax(prv))
+            g4 = bool(n - 1 - i1 <= 5 and cl_[i1] >= cl_[i0] * 0.99 and not np.isnan(pb[i0]) and pb[i0] >= 0.8 and pb[i1] < pb[i0])
+    g5 = bool(n >= 25 and cl_[-1] < mv[-1] and mv[-1] < mv[-4])
+    g6 = bool(n >= 25 and lv_[-1] < lv_[-4] and cl_[-1] < mv[-1])
     f = lambda x: "n/a" if x is None else f"{x:.2f}"
     a4 = (p < N) if (N is not None and pk >= N) else (p <= pk * 0.96)
     G = [
@@ -125,6 +152,13 @@ def evaluate(t, d):
         ("5단계 구름·3역역전", 3, [
             ("e1", f"종가가 일봉 구름 상단({f(cl)}) 아래", cl is not None and p < cl),
             ("e2", "3역역전(전환<기준, 후행스팬 아래, 구름 아래)", bool(d2 and c < k and cl is not None and p < cl))]),
+        ("6단계 볼린저밴드(20일·2σ) 기울기·%b", 2, [
+            ("f1", "상단 밴드 기울기가 꺾여 하락", g1),
+            ("f2", "밴드 폭 확대 뒤 수축(10일 최대의 80% 미만)", g2),
+            ("f3", "밴드 워크 종료(상단 근처 3회 이상 마감 뒤 %b 0.8 미만)", g3),
+            ("f4", "신고가인데 %b가 직전 고점 때보다 낮음(약세 다이버전스)", g4),
+            ("f5", "20일 중심선 아래 마감, 중심선 기울기 하락", g5),
+            ("f6", "하단 밴드 기울기 하락, 종가가 중심선 아래", g6)]),
     ]
     ov = {}
     for tok in os.environ.get("OVERRIDE", "").split(","):
@@ -132,7 +166,7 @@ def evaluate(t, d):
             key, val = tok.split("=", 1)
             key = key.strip()
             if "." in key:
-                tk, key = key.split(".", 1)
+                tk, key = key.rsplit(".", 1)
                 if tk.strip().upper() != t:
                     continue
             ov[key] = val.strip() == "1"
@@ -145,6 +179,7 @@ def evaluate(t, d):
 def build(t, d, src):
     r = evaluate(t, d)
     score = mxs = 0
+    S = {}
     body = []
     for name, w, items in r["G"]:
         body.append(f"■ {name} (항목당 {w}점)")
@@ -153,9 +188,10 @@ def build(t, d, src):
                 on, text = r["ov"][iid], text + " [수동]"
             mxs += w
             score += w if on else 0
+            S[iid] = on
             body.append(f"{'🔴' if on else '⚪'} {text}")
         body.append("")
-    st = next(s for s in STAGES if score <= s[0])
+    st = STAGES[stage_idx(S, score)]
     lv = sorted(r["levels"] + [("현재가", r["p"])], key=lambda x: -x[1])
     ladder = [f"{'👉' if n == '현재가' else '  '}{n} {v:.2f}" + ("" if n == "현재가" else f" ({(v / r['p'] - 1) * 100:+.1f}%)") for n, v in lv]
     kst = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%m/%d %H:%M")
@@ -183,18 +219,7 @@ def send(text):
         sys.exit(1)
 
 
-def should_send():
-    """한국시간 06~18시 3시간, 18~06시 30분 간격(cron이 호출). 미국 데이터가 안 바뀌는 주말은 건너뜀."""
-    if os.environ.get("FORCE") == "1" or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
-        return True
-    k = datetime.now(ZoneInfo("Asia/Seoul"))
-    wd, h = k.weekday(), k.hour
-    if wd == 6 or (wd == 0 and h < 18) or (wd == 5 and h > 6):
-        return False
-    if os.environ.get("SKIP_CLOSED") == "1" and (h >= 18 or h < 6):
-        e = datetime.now(ZoneInfo("America/New_York"))
-        return e.weekday() < 5 and (9, 30) <= (e.hour, e.minute) < (16, 0)
-    return True
+from gate import should_send
 
 
 def main():
