@@ -35,27 +35,87 @@ def stage_idx(S, score):
     return lvl
 
 
-ALIAS = {"KOSPI200": "^KS200", "KOSPI200F": "^KS200", "K200": "^KS200", "K200F": "^KS200", "코스피200": "^KS200", "코스피200선물": "^KS200"}
-NAMES = {"^KS200": "KOSPI200(선물 대용 지수)"}
+ALIAS = {
+    "KOSPI": "^KS11",
+    "KOSPI11": "^KS11",
+    "KS11": "^KS11",
+    "종합주가지수": "^KS11",
+    "코스피": "^KS11",
+    "KOSPI200": "^KS200",
+    "KOSPI200F": "^KS200",
+    "K200": "^KS200",
+    "K200F": "^KS200",
+    "코스피200": "^KS200",
+    "코스피200선물": "^KS200",
+}
+NAMES = {
+    "^KS11": "KOSPI 종합주가지수",
+    "^KS200": "KOSPI200(선물 대용 지수)",
+}
 TICKERS = [ALIAS.get(t, t) for t in TICKERS]
 
 
+def _normalize_ohlcv(df):
+    if df is None or df.empty:
+        return None
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    rename_map = {c: c.capitalize() for c in df.columns if str(c).lower() in {"open", "high", "low", "close", "volume"}}
+    df = df.rename(columns=rename_map)
+    needed = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df.columns]
+    if len(needed) < 5:
+        return None
+    out = df[needed].apply(pd.to_numeric, errors="coerce").dropna()
+    if out.empty:
+        return None
+    idx = pd.to_datetime(out.index)
+    if getattr(idx, "tz", None) is not None:
+        idx = idx.tz_convert("UTC").tz_localize(None)
+    out.index = idx
+    return out.sort_index()
+
+
 def load(t):
+    errors = []
+    period = os.environ.get("PERIOD", "2y")
     try:
         import yfinance as yf
-        df = yf.download(t, period=os.environ.get("PERIOD", "2y"), interval="1d", auto_adjust=False, progress=False)
-        if isinstance(df.columns, pd.MultiIndex):
-            df.columns = df.columns.get_level_values(0)
-        df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
-        if len(df) > 80:
-            df.index = pd.to_datetime(df.index).tz_localize(None)
-            return df, "Yahoo Finance"
+        for p in (period, "5y"):
+            df = yf.download(t, period=p, interval="1d", auto_adjust=False, progress=False, threads=False)
+            norm = _normalize_ohlcv(df)
+            if norm is not None and len(norm) > 80:
+                return norm, "Yahoo Finance"
+            errors.append(f"yf({p}): {0 if norm is None else len(norm)}행")
     except Exception as e:
+        errors.append(f"yf: {e}")
         print(t, "yfinance 실패:", e, file=sys.stderr)
+
+    if t in ("^KS200", "^KS11") or t.endswith(".KS") or t.endswith(".KQ"):
+        try:
+            import FinanceDataReader as fdr
+            fdr_sym = {"^KS200": "KS200", "^KS11": "KS11"}.get(t, t.split(".")[0])
+            start = (pd.Timestamp.today() - pd.Timedelta(days=900)).strftime("%Y-%m-%d")
+            df = fdr.DataReader(fdr_sym, start)
+            norm = _normalize_ohlcv(df)
+            if norm is not None and len(norm) > 80:
+                return norm, "FinanceDataReader"
+            errors.append(f"fdr({fdr_sym}): {0 if norm is None else len(norm)}행")
+        except Exception as e:
+            errors.append(f"fdr: {e}")
+            print(t, "FinanceDataReader 실패:", e, file=sys.stderr)
+
     if "." in t or t.startswith("^"):
-        raise RuntimeError("시세 조회 실패")
-    df = pd.read_csv(f"https://stooq.com/q/d/l/?s={t.lower()}.us&i=d", parse_dates=["Date"], index_col="Date")
-    return df[["Open", "High", "Low", "Close", "Volume"]].dropna().tail(500), "Stooq"
+        raise RuntimeError("시세 조회 실패 | " + " / ".join(errors[-3:]))
+
+    try:
+        df = pd.read_csv(f"https://stooq.com/q/d/l/?s={t.lower()}.us&i=d", parse_dates=["Date"], index_col="Date")
+        norm = _normalize_ohlcv(df)
+        if norm is not None and len(norm) > 80:
+            return norm.tail(500), "Stooq"
+        errors.append(f"stooq: {0 if norm is None else len(norm)}행")
+    except Exception as e:
+        errors.append(f"stooq: {e}")
+    raise RuntimeError("시세 조회 실패 | " + " / ".join(errors[-3:]))
 
 
 def mid(d, n):
@@ -244,7 +304,7 @@ def main():
             msgs.append(m)
             rows.append(f"{NAMES.get(t, t)}  {p:.2f}  {sc}점  {stg}")
         except Exception as e:
-            msgs.append(f"⚠️ {t} 체크리스트 실패: 시세를 받지 못했습니다. ({str(e)[:100]})")
+            msgs.append(f"⚠️ {t} 체크리스트 실패: 시세를 받지 못했습니다. ({str(e)[:120]})")
             rows.append(f"{t}  조회 실패")
     if len(rows) > 1:
         msgs.insert(0, "📊 종목 요약\n" + "\n".join(rows))
