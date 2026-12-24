@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""일목균형표 매도 체크리스트 -> 텔레그램 (종목 자유 변경).
+"""야성적 매도 체크리스트 -> 텔레그램 (종목 자유 변경).
 환경변수: TG_TOKEN, TG_CHAT(필수) / TICKERS(예: BB,NOK,AAPL,005930.KS) / OVERRIDE(예: a5=1,BB.c3=0)
           SKIP_CLOSED=1(미국 정규장만 발송) / FORCE=1(시간대 무시) / DRY=1(전송 없이 출력)
 가격대(N·V·NT값, 직전 고점)와 변화일은 종목별로 일봉에서 자동 계산합니다.
@@ -260,7 +260,7 @@ def build(t, d, src):
     lv = sorted(r["levels"], key=lambda x: -x[1])
     ladder = [f"  {n} {v:.2f} ({(v / r['p'] - 1) * 100:+.1f}%)" for n, v in lv]
     kst = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%m/%d %H:%M")
-    head = [f"📉 {NAMES.get(t, t)} 일목 매도 체크리스트",
+    head = [f"📉 {NAMES.get(t, t)} 예술적 매도 체크리스트",
             f"👉현재가 {r['p']:.2f} (최근 일봉 {r['date']}, 장중이면 약 15분 지연 가능) · 출처 {src} · 발송 {kst} KST", "",
             f"점수 {score}/{mxs} → {st[1]}", st[2], "", "가격 사다리"] + ladder
     if r["upcoming"]:
