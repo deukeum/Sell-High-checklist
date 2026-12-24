@@ -29,7 +29,7 @@ jobs:
       - id: gate
         run: python gate.py >> "$GITHUB_OUTPUT"
       - if: steps.gate.outputs.us == 'true' || steps.gate.outputs.kr == 'true'
-        run: pip install yfinance pandas numpy
+        run: pip install yfinance finance-datareader pandas numpy
       - name: 미국장 종목
         if: steps.gate.outputs.us == 'true'
         run: python code.py
