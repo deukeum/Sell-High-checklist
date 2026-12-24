@@ -32,12 +32,12 @@ jobs:
         run: pip install yfinance pandas numpy
       - name: 미국장 종목
         if: steps.gate.outputs.us == 'true'
-        run: python bb_checklist.py
+        run: python code.py
         env:
           TICKERS: ${{ github.event.inputs.tickers || vars.TICKERS || 'BB' }}
       - name: 한국장 종목 (KOSPI200 선물 등)
         if: steps.gate.outputs.kr == 'true'
-        run: python bb_checklist.py
+        run: python code.py
         env:
           TICKERS: ${{ vars.KR_TICKERS }}
           MODE: kr
