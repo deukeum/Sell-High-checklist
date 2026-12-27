@@ -1,0 +1,68 @@
+name: 일목 체크리스트
+on:
+  schedule:
+    - cron: "0,30 * * * *"      # 30분마다 깨어나 gate.py가 보낼 시각인지 판정 (간격은 Variables로 조정)
+  workflow_dispatch:             # 수동 실행 버튼 (항상 발송)
+    inputs:
+      tickers:
+        description: "미국장 종목(쉼표 구분, 비우면 TICKERS 변수 또는 BB)"
+        required: false
+      kr_tickers:
+        description: "한국장 종목(예: KOSPI200,KOSPI,005930.KS, 비우면 KR_TICKERS 변수)"
+        required: false
+      dry_run:
+        description: "시험 실행(텔레그램 전송·저장 없이 로그만 출력)"
+        type: boolean
+        default: false
+concurrency:
+  group: ichimoku
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    env:
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT: ${{ secrets.TG_CHAT }}
+      TICKERS_ALL: ${{ github.event.inputs.tickers || vars.TICKERS || 'BB' }},${{ github.event.inputs.kr_tickers || vars.KR_TICKERS }}
+      OVERRIDE: ${{ vars.OVERRIDE }}
+      SKIP_CLOSED: ${{ vars.SKIP_CLOSED }}
+      ONLY_CHANGED: ${{ vars.ONLY_CHANGED }}
+      CHANGE_STEP: ${{ vars.CHANGE_STEP }}
+      DAY_MIN: ${{ vars.DAY_MIN }}
+      NIGHT_MIN: ${{ vars.NIGHT_MIN }}
+      KR_MIN: ${{ vars.KR_MIN }}
+      KR_END: ${{ vars.KR_END }}
+      HOLIDAYS_US: ${{ vars.HOLIDAYS_US }}
+      HOLIDAYS_KR: ${{ vars.HOLIDAYS_KR }}
+      PAUSE: ${{ vars.PAUSE }}
+      DRY: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - run: pip install holidays
+      - id: gate
+        run: python gate.py >> "$GITHUB_OUTPUT"
+      - name: 이전 상태·일봉 캐시 복원
+        if: steps.gate.outputs.go == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache_ichimoku
+          key: ichi-${{ github.run_id }}
+          restore-keys: ichi-
+      - if: steps.gate.outputs.go == 'true'
+        run: pip install -r requirements.txt
+      - name: 체크리스트 발송 (종목별로 자기 시장의 일정·휴장일 적용)
+        if: steps.gate.outputs.go == 'true'
+        run: python code.py
+        env:
+          TICKERS: ${{ env.TICKERS_ALL }}
+      - name: 상태·일봉 캐시 저장
+        if: always() && steps.gate.outputs.go == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache_ichimoku
+          key: ichi-${{ github.run_id }}
