@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """발송 시각·휴장일 판정. 미국 종목은 미국장(NYSE) 일정·휴장일, 한국 종목(KOSPI200 등)은 한국장(KRX) 일정·휴장일을 따릅니다.
 GitHub Variables: DAY_MIN(한국 06~18시 간격 분, 기본 180) / NIGHT_MIN(18~06시, 기본 30) / KR_MIN(한국장 간격, 기본 30) / KR_END(기본 15:30)
-                  PAUSE=1(일시중지) / SKIP_CLOSED=1(18~06시는 미국 정규장만) / HOLIDAYS_US, HOLIDAYS_KR(추가 휴장일, YYYY-MM-DD 쉼표 구분)
+                  PAUSE=1(일시중지) / SKIP_CLOSED=1(18~06시는 미국 정규장만)
+                  HOLIDAYS_US, HOLIDAYS_KR(휴장일 추가) / OPEN_US, OPEN_KR(휴장으로 잡힌 날을 개장일로 정정) — YYYY-MM-DD, 쉼표 구분
 휴장일은 `holidays` 패키지(NYSE·한국 공휴일·대체휴일)로 판정하고, 패키지가 없으면 내장 목록을 씁니다."""
 import os
 from datetime import date, datetime, timedelta
@@ -28,7 +29,10 @@ def _extra(name):
 
 
 def nyse_closed(d):
-    if d.weekday() >= 5 or d.strftime("%Y-%m-%d") in _extra("HOLIDAYS_US"):
+    s = d.strftime("%Y-%m-%d")
+    if d.weekday() < 5 and s in _extra("OPEN_US"):  # 달력이 휴장이라 해도 실제로 열린 날(정정)
+        return False
+    if d.weekday() >= 5 or s in _extra("HOLIDAYS_US"):
         return True
     if _h:
         try:
@@ -48,6 +52,8 @@ def _kr_public(d):
 
 
 def krx_closed(d):
+    if d.weekday() < 5 and d.strftime("%Y-%m-%d") in _extra("OPEN_KR"):  # 정정: 달력이 휴장이라 해도 실제로 열린 날
+        return False
     if d.weekday() >= 5 or d.strftime("%Y-%m-%d") in _extra("HOLIDAYS_KR") or _kr_public(d) or (d.month == 5 and d.day == 1):
         return True
     if d.month == 12:  # 연말 휴장일: 12월의 마지막 영업일
