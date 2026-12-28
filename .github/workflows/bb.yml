@@ -34,6 +34,8 @@ jobs:
       KR_END: ${{ vars.KR_END }}
       HOLIDAYS_US: ${{ vars.HOLIDAYS_US }}
       HOLIDAYS_KR: ${{ vars.HOLIDAYS_KR }}
+      OPEN_US: ${{ vars.OPEN_US }}
+      OPEN_KR: ${{ vars.OPEN_KR }}
       PAUSE: ${{ vars.PAUSE }}
       DRY: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
     steps:
