@@ -10,6 +10,10 @@ on:
       kr_tickers:
         description: "한국장 종목(예: KOSPI200,KOSPI,005930.KS, 비우면 KR_TICKERS 변수)"
         required: false
+      show_calendar:
+        description: "휴장일 달력만 확인(발송 없음, 로그에 앞으로 28일 표시)"
+        type: boolean
+        default: false
       dry_run:
         description: "시험 실행(텔레그램 전송·저장 없이 로그만 출력)"
         type: boolean
@@ -37,6 +41,7 @@ jobs:
       OPEN_US: ${{ vars.OPEN_US }}
       OPEN_KR: ${{ vars.OPEN_KR }}
       PAUSE: ${{ vars.PAUSE }}
+      SHOW_CAL: ${{ github.event.inputs.show_calendar }}
       DRY: ${{ github.event.inputs.dry_run == 'true' && '1' || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +51,9 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: pip install holidays
+      - name: 휴장일 달력 확인
+        if: github.event.inputs.show_calendar == 'true'
+        run: python gate.py --calendar
       - id: gate
         run: python gate.py >> "$GITHUB_OUTPUT"
       - name: 이전 상태·일봉 캐시 복원
