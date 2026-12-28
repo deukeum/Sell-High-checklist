@@ -120,7 +120,45 @@ def decide(tickers):
     return bool(us) and should_send(), bool(kr) and should_send_kr()
 
 
+def _why(d, kind):
+    s = d.strftime("%Y-%m-%d")
+    if d.weekday() >= 5:
+        return "주말"
+    if s in _extra("OPEN_US" if kind == "US" else "OPEN_KR"):
+        return "수동 개장(정정)"
+    if s in _extra("HOLIDAYS_US" if kind == "US" else "HOLIDAYS_KR"):
+        return "수동 휴장"
+    if _h:
+        try:
+            nm = (_h.financial_holidays("NYSE", years=d.year) if kind == "US" else _h.country_holidays("KR", years=d.year)).get(d)
+            if nm:
+                return str(nm)
+        except Exception:
+            pass
+    if kind == "KR" and d.month == 12 and d.day >= 28:
+        return "연말 휴장(12월 마지막 영업일)"
+    return "달력 기준"
+
+
+def calendar(days=28):
+    """앞으로 days일의 미국·한국 휴장 여부를 출력 (Run workflow의 show_calendar로 확인)"""
+    t0 = datetime.now(KST).date()
+    print("날짜        요일  미국장(BB)            한국장(KOSPI200)")
+    for i in range(days):
+        d = t0 + timedelta(days=i)
+        us = ("휴장 - " + _why(d, "US")) if nyse_closed(d) else "거래일"
+        kr = ("휴장 - " + _why(d, "KR")) if krx_closed(d) else "거래일"
+        print(f"{d}  {'월화수목금토일'[d.weekday()]}    {us:<22}{kr}")
+
+
 if __name__ == "__main__":
+    import sys
+    if "--calendar" in sys.argv:
+        calendar()
+        raise SystemExit
+    if os.environ.get("SHOW_CAL") == "true":  # 달력 확인용 실행에서는 발송하지 않음
+        print("go=false\nus=false\nkr=false")
+        raise SystemExit
     us, kr = decide(os.environ.get("TICKERS_ALL") or os.environ.get("TICKERS") or "BB")
     print("go=" + str(us or kr).lower())
     print("us=" + str(us).lower())
